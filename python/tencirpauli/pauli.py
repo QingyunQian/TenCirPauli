@@ -1185,7 +1185,10 @@ def _normalize_code_array_inputs(
 
 
 def _normalize_code_arrays(
-    structures: Sequence[Sequence[int]], coefficients: Sequence[complex]
+    structures: Union[
+        Sequence[Union[Sequence[int], np.ndarray[Any, Any]]], np.ndarray[Any, Any]
+    ],
+    coefficients: Sequence[complex],
 ) -> Tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
     try:
         code_array = np.asarray(structures)
@@ -1197,6 +1200,16 @@ def _normalize_code_arrays(
         raise ValueError("structures must be a rectangular two-dimensional array")
     if code_array.dtype.kind not in ("i", "u"):
         raise TypeError("Pauli code arrays must use an integer dtype")
+    # NumPy promotes mixed booleans and integers to integers, including
+    # when a whole boolean row is stacked with an integer row.
+    if not isinstance(structures, np.ndarray):
+        for row in structures:
+            if isinstance(row, np.ndarray):
+                has_bool = row.dtype.kind == "b"
+            else:
+                has_bool = any(isinstance(code, (bool, np.bool_)) for code in row)
+            if has_bool:
+                raise TypeError("Pauli code must be an integer, bool is not accepted")
     if code_array.size and (np.any(code_array < 0) or np.any(code_array > 3)):
         raise ValueError("Pauli codes must be in the half-open range 0..4")
     try:

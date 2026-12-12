@@ -53,6 +53,31 @@ def test_empty_pauli_row_obeys_declared_width(row: object) -> None:
     assert result.input_to_canonical == (0, 0)
 
 
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [[True, 2]],
+        [(1, np.bool_(False))],
+        [[1, 2], [False, True]],
+        [np.array([True, False]), np.array([2, 3], dtype=np.int16)],
+    ],
+)
+def test_mixed_boolean_pauli_codes_are_rejected(rows: list) -> None:
+    coefficients = [1.0] * len(rows)
+    terms = list(zip(rows, coefficients, strict=True))
+    with pytest.raises(TypeError, match="bool"):
+        PauliOperator.from_terms(2, terms)
+    with pytest.raises(TypeError, match="bool"):
+        PauliOperator.canonicalize_batch(2, terms)
+    for build in (
+        PauliOperator.from_code_arrays,
+        PauliOperator.canonicalize_code_arrays,
+        PauliOperator.canonicalize_code_arrays_numpy,
+    ):
+        with pytest.raises(TypeError, match="bool"):
+            build(rows, coefficients)
+
+
 def test_empty_batch_accepts_nonzero_width() -> None:
     assert PauliOperator.canonicalize_batch(3, []).canonical_structures == ()
 
