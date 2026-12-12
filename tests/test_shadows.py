@@ -172,6 +172,37 @@ def test_clifford_constants_survive_balanced_signs(n: int, repeats: int) -> None
     assert shots.energy_variance(ident) == 0.0
 
 
+@pytest.mark.parametrize("n", [33, 34, 65])
+@pytest.mark.parametrize("repeats", [1, 2])
+def test_pauli_constants_survive_balanced_signs(n: int, repeats: int) -> None:
+    bases = np.full((4, n), 3, dtype=np.uint8)
+    outcomes = np.zeros((4, repeats, n), dtype=np.uint8)
+    if repeats == 1:
+        outcomes[1::2, :, 0] = 1
+    else:
+        outcomes[:, 1, 0] = 1
+    shots = tcp.Snapshots.from_pauli_measurements(bases, outcomes)
+    spin = tcp.PauliOperator.from_terms(n, [("Z" * n, 1)])
+    shifted = tcp.PauliOperator.from_terms(n, [("I" * n, 1)]) + spin
+    assert shots.expectation(shifted) == 1.0
+    assert shots.expectation(shifted, blocks=4) == 1.0
+    np.testing.assert_array_equal(
+        shots.estimate_many([spin, shifted], blocks=2, return_blocks=True),
+        [[0.0, 1.0], [0.0, 1.0]],
+    )
+
+
+def test_pauli_variance_ignores_constant_before_squaring() -> None:
+    shots = tcp.Snapshots.from_pauli_measurements([[3], [3]], [[[0]], [[1]]])
+    for scale, offset in [(1.0, 1e8), (1e-6, 1000.0)]:
+        spin = tcp.PauliOperator.from_terms(1, [("Z", scale)])
+        shifted = tcp.PauliOperator.from_terms(1, [("I", offset), ("Z", scale)])
+        # The two first moments are ±3s, and the second moment is s².
+        variance = shots.energy_variance(spin)
+        assert variance == pytest.approx(10 * scale**2, rel=1e-14, abs=0)
+        assert shots.energy_variance(shifted) == variance
+
+
 def test_blocks_and_shadow_bound_contracts() -> None:
     bases = np.full((4, 1), 3, dtype=np.uint8)
     outcomes = np.zeros((4, 1, 1), dtype=np.uint8)

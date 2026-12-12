@@ -6,7 +6,7 @@
 
 use crate::error::PauliError;
 use crate::gate::{Clifford1, GateKind};
-use crate::operator::PauliOperator;
+use crate::operator::{PauliOperator, PauliTerm};
 use crate::pauli_action::StatevectorPauliAction;
 use crate::propagation::{
     apply_clifford1_in_place, apply_clifford2_in_place, PackedKey, PropagationTape,
@@ -1165,17 +1165,13 @@ impl Snapshots {
         }
     }
 
-    // Canonical terms are sorted, so a constant, if present, comes first.
-    // Clifford setting values omit it until after all linear reductions.
-    fn clifford_offset(&self, operator: &PauliOperator) -> f64 {
-        if self.protocol() != SnapshotProtocol::Clifford {
-            return 0.0;
+    // Canonical ordering puts the identity first. Keep its coefficient
+    // separate until the signed contributions have been reduced.
+    fn split_constant(operator: &PauliOperator) -> (f64, &[PauliTerm]) {
+        match operator.terms().split_first() {
+            Some((first, rest)) if first.word.weight() == 0 => (first.coefficient.re, rest),
+            _ => (0.0, operator.terms()),
         }
-        operator
-            .terms()
-            .first()
-            .filter(|term| term.word.weight() == 0)
-            .map_or(0.0, |term| term.coefficient.re)
     }
 
     fn setting_values<'a, I>(&self, operators: I) -> Result<Vec<f64>, PauliError>
@@ -1216,7 +1212,7 @@ impl Snapshots {
                         let outcome_start = (setting * *repeats + repeat) * *nqubits;
                         for (operator_index, operator) in operators.clone().enumerate() {
                             let mut value = 0.0;
-                            for term in operator.terms() {
+                            for term in Self::split_constant(operator).1 {
                                 let mut matches = true;
                                 let mut parity = 0u32;
                                 for qubit in 0..*nqubits {
@@ -1281,12 +1277,10 @@ impl Snapshots {
                         let span = StabilizerSpan::new(&snapshot.generators, snapshot.nqubits);
                         for (operator_index, operator) in operators.clone().enumerate() {
                             let mut value = 0.0;
-                            for term in operator.terms() {
-                                if term.word.weight() != 0 {
-                                    value += term.coefficient.re
-                                        * (2.0f64.powi(*nqubits as i32) + 1.0)
-                                        * snapshot.expectation_word_with_span(&term.word, &span)?;
-                                }
+                            for term in Self::split_constant(operator).1 {
+                                value += term.coefficient.re
+                                    * (2.0f64.powi(*nqubits as i32) + 1.0)
+                                    * snapshot.expectation_word_with_span(&term.word, &span)?;
                             }
                             values[setting * operator_count + operator_index] +=
                                 value / *repeats as f64;
@@ -1512,11 +1506,11 @@ impl Snapshots {
         } else {
             median_columns(&means, blocks, count)
         };
-        // Adding the constant before averaging opposite 2^n-scale estimates
-        // can round it away, including when taking an even-sized median.
-        if self.protocol() == SnapshotProtocol::Clifford {
-            for (column, operator) in operators.enumerate() {
-                let offset = self.clifford_offset(operator);
+        // Both 3^weight and 2^n + 1 can round away a constant before
+        // opposite signs cancel, even in the middle pair of a median.
+        for (column, operator) in operators.enumerate() {
+            let (offset, _) = Self::split_constant(operator);
+            if offset != 0.0 {
                 for value in result[column..].iter_mut().step_by(count) {
                     *value += offset;
                 }
@@ -1718,10 +1712,11 @@ impl Snapshots {
         // Variance is invariant under H -> H - cI. Center before squaring
         // so the cross-setting products never contain the discarded offset.
         let centered;
-        let hamiltonian = if self.clifford_offset(hamiltonian) != 0.0 {
+        let (offset, terms) = Self::split_constant(hamiltonian);
+        let hamiltonian = if offset != 0.0 {
             centered = PauliOperator {
                 nqubits: hamiltonian.nqubits(),
-                terms: hamiltonian.terms()[1..].to_vec(),
+                terms: terms.to_vec(),
             };
             &centered
         } else {
@@ -1751,7 +1746,7 @@ impl Snapshots {
             values.push(second_value - cross_square);
             start = end;
         }
-        Ok(median_scalar(&values) + self.clifford_offset(&square))
+        Ok(median_scalar(&values) + Self::split_constant(&square).0)
     }
 
     pub fn fidelity(
