@@ -223,6 +223,10 @@ fn build_contiguous_factor_schedule_executor(
     let mut transition_count = 0usize;
     let mut actions = Vec::with_capacity(layout.schedules.len());
     for schedule in &layout.schedules {
+        // A Fourier projector can couple source digits across components.
+        if schedule.projected_input.is_some() {
+            return Ok(None);
+        }
         if schedule.zero {
             continue;
         }

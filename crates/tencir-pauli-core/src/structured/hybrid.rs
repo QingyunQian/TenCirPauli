@@ -186,6 +186,7 @@ pub fn analyze_hybrid_charge(
     )?;
     let mut aggregate: FxHashMap<HybridKey, Vec<Complex64>> = FxHashMap::default();
     let mut total_values = 0usize;
+    let mut projected_input = None;
     for index in 0..batch.coefficients.len() {
         let fermion_key = if batch.fermion_present[index] {
             Some((
@@ -235,9 +236,31 @@ pub fn analyze_hybrid_charge(
         if let Some(triples) = &qudit_key {
             let dimension = layout.qudit_dimension as u128;
             let step = if dimension % 2 == 0 { 2.0 } else { 1.0 };
+            // A complete single-site phase series fixes the input level.
+            // Compute its charge change directly, including the adjoint's
+            // wrapped level, without multiplying rounded roots of unity.
+            let d = layout.qudit_dimension;
+            if triples.len() == 1 && triples[0].2 == 0 && d <= batch.coefficients.len() - index {
+                projected_input = crate::scalar::weyl_projector(d, |k| {
+                    let j = index + k;
+                    (batch.fermion_present[j] == batch.fermion_present[index]
+                        && batch.fermion_creation[j] == batch.fermion_creation[index]
+                        && batch.fermion_annihilation[j] == batch.fermion_annihilation[index]
+                        && batch.boson_present[j] == batch.boson_present[index]
+                        && batch.boson_blocks[j] == batch.boson_blocks[index]
+                        && batch.qubit_codes[j] == batch.qubit_codes[index])
+                        .then_some((batch.qudit_triples[j].as_slice(), batch.coefficients[j]))
+                })
+                .map(|input| (index + d, input));
+            }
             for (position, &(site, shift, phase)) in triples.iter().enumerate() {
                 let weight = qudit_weights[site as usize];
                 if shift == 0 || weight == 0.0 {
+                    continue;
+                }
+                if let Some((_, input)) = projected_input.filter(|&(end, _)| index < end) {
+                    let output = (u128::from(input) + u128::from(shift)) % dimension;
+                    raw_delta -= step * weight * (output as f64 - f64::from(input));
                     continue;
                 }
                 // For Q(m) = const - step*m, the t-th Fourier coefficient of
